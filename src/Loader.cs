@@ -487,6 +487,7 @@ namespace Luaground
                 GameEvents.Watch();
                 Keys.Allowed = !Pointer.Blocked(false);
                 LuaCharacter.PollKeys();
+                LuaWeapon.PollKeys();
                 float dt = Paused ? 0 : Time.deltaTime;
                 for (int i = 0; i < ModHost.Running.Count; i++) ModHost.Running[i].RunFrame(dt);
             }

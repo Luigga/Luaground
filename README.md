@@ -52,7 +52,7 @@ Look in `Luaground\log.txt` in the game folder. Mod errors show up there with th
 
 ## Making your own mod
 
-A mod is a folder with a `mod.json` and a `main.lua`. This one pushes everything away from your mouse when you press H.
+A mod is a folder with a `mod.json` and a `main.lua`. This one pushes everything away from your mouse when you press J.
 
 `mod.json`:
 
@@ -62,7 +62,7 @@ A mod is a folder with a `mod.json` and a `main.lua`. This one pushes everything
   "Identifier": "yourname.hello",
   "Name": "Hello",
   "Authors": ["yourname"],
-  "Summary": "Press H to push everything away from the mouse.",
+  "Summary": "Press J to push everything away from the mouse.",
   "Version": "1.0.0",
   "GameVersion": "1.28"
 }
@@ -72,7 +72,7 @@ A mod is a folder with a `mod.json` and a `main.lua`. This one pushes everything
 
 ```lua
 mod.key{
-  id = "push", name = "Push away", default = "H",
+  id = "push", name = "Push away", default = "J",
   press = function()
     local x, y = world.mouse()
     world.blast{ x = x, y = y, radius = 4, force = 12, damage = 0 }

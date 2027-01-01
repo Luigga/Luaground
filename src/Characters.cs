@@ -88,12 +88,13 @@ namespace Luaground
     internal sealed class FormDef : LookDef
     {
         public string Id, Name, Description;
+        public bool Listed = true;              // in the right-click menu
         public Hook Enter, Leave, Update;
 
         public static FormDef Read(ModItems m, Table t, CharacterDef owner, string what)
         {
-            Args.Only(t, what, "id", "name", "description", "enter", "leave", "update", "skin", "scale", "overlays", "stats");
-            var f = new FormDef { Id = Items.Id(t, what), Name = Items.Label(t, what), Description = Args.Text(t, "description", "") };
+            Args.Only(t, what, "id", "name", "description", "enter", "leave", "update", "skin", "scale", "overlays", "stats", "listed");
+            var f = new FormDef { Id = Items.Id(t, what), Name = Items.Label(t, what), Description = Args.Text(t, "description", ""), Listed = Args.Flag(t, "listed", true) };
             what += " " + f.Id;
             f.Enter = Hook.From(m.Host, t, "enter", what);
             f.Leave = Hook.From(m.Host, t, "leave", what);
@@ -235,12 +236,10 @@ namespace Luaground
         private readonly HashSet<string> worn = new HashSet<string>();
         private readonly List<ToggleDef> on = new List<ToggleDef>();    // those that are running now, in the order they were switched on
         private bool switching;
-        private int born = -1, clickFrame = -1, pressFrame = -1;
+        private int born = -1, clickFrame = -1;
         private string clicked, formWhenReady;
         private bool dressed, changing, pressed, ownSkin;
         private float[] healthBefore, fullBefore;
-        private readonly bool[] held = new bool[2];
-        private LimbBehaviour[] arms;
         private double nextThought, walkUntil;
         private PersonBehaviour enemy;
 
@@ -334,7 +333,6 @@ namespace Luaground
                     if (on[i].Update != null) on[i].Update.Call(Self, DynValue.NewNumber(dt));
                 if (FightsAlone && person && def != null) Think();
             }
-            if (arms != null) for (int i = 0; i < 2; i++) held[i] = arms[i] && arms[i].GripBehaviour && arms[i].GripBehaviour.isHolding;
         }
 
         /// <summary>One frame after Start: the body has all its parts now.</summary>
@@ -349,9 +347,6 @@ namespace Luaground
             Form = "";
             formWhenReady = null;
             ApplyLook();
-            arms = person.Limbs.Where(l => l && l.GripBehaviour).Take(2).ToArray();
-            if (arms.Length < 2) arms = null;
-            foreach (LimbBehaviour l in person.Limbs) if (l) LimbUse.On(l).Character = this;
             AddButtons();
             if (def.Spawn != null) def.Spawn.Call(Self);
             if (form.Length > 0 && def != null && def.Form(form) != null && person) SetForm(form);
@@ -473,12 +468,6 @@ namespace Luaground
         {
             if (person)
             {
-                foreach (LimbBehaviour l in person.Limbs)
-                {
-                    if (!l) continue;
-                    LimbUse u = l.GetComponent<LimbUse>();
-                    if (u) u.Character = null;
-                }
                 RemoveButtons();
                 if (dressed) { AllOff(); Bodies.Forget(person); }
                 SerialiseInstructions s = GetComponent<SerialiseInstructions>();
@@ -531,7 +520,6 @@ namespace Luaground
         {
             TechniqueDef t = def.Technique(Technique);
             if (t == null || !CanAct) return;
-            if (!Last || !GameEvents.IsSelected(Last.person)) Last = this;      // F on an opponent does not hand the keys over to him
             double wait = Wait(t);
             if (!Allowed(t)) Caption.Show(person, t.Name + " is switched off", 0.8f);
             else if (wait <= 0) Use(t.Id, Pointer.World());
@@ -567,23 +555,6 @@ namespace Luaground
             return true;
         }
 
-        /// <summary>F on a limb. Lua runs in the next frame, because the game is still going through the selected things.</summary>
-        internal void Pressed(LimbBehaviour limb)
-        {
-            if (!dressed || pressFrame == Time.frameCount) return;
-            GripBehaviour g = limb.GripBehaviour;
-            if (g)
-            {
-                // F on a hand also picks up or drops something, and then it was meant for that
-                if (g.isHolding) return;
-                for (int i = 0; arms != null && i < 2; i++) if (arms[i] == limb && held[i]) return;
-            }
-            pressFrame = Time.frameCount;
-            pressed = true;
-        }
-        /// <summary>This character got F in the last frame or so; a weapon in its hand then stays quiet.</summary>
-        internal bool JustPressed { get { return pressFrame >= Time.frameCount - 1; } }
-
         // ------------------------------------------------------------------ keys
 
         internal static void PollKeys()
@@ -591,6 +562,19 @@ namespace Luaground
             if (!Keys.Allowed || ModItems.All.Count == 0) return;
             bool use = InputSystem.Down("lua.technique.use"), next = InputSystem.Down("lua.technique.next"), form = InputSystem.Down("lua.form.next");
             if (!use && !next && !form) return;
+            foreach (LuaCharacter c in Chosen())
+            {
+                if (!c.dressed || c.def == null) continue;
+                Last = c;
+                if (use) c.pressed = true;
+                if (next) c.items.Later(() => { if (c) c.NextTechnique(); });
+                if (form) c.items.Later(() => { if (c) c.NextForm(); });
+            }
+        }
+
+        /// <summary>Whom the keys are for: the selected characters, otherwise the active one, otherwise the newest.</summary>
+        internal static List<LuaCharacter> Chosen()
+        {
             var chosen = new List<LuaCharacter>();
             if (SelectionController.Main != null)
                 foreach (PhysicalBehaviour b in SelectionController.Main.SelectedObjects)
@@ -600,14 +584,7 @@ namespace Luaground
                 }
             if (Last && Last.Alive && !chosen.Contains(Last)) { chosen.Clear(); chosen.Add(Last); }     // chosen with mod.active() after the selection
             if (chosen.Count == 0) { LuaCharacter c = Newest(null); if (c) chosen.Add(c); }
-            foreach (LuaCharacter c in chosen)
-            {
-                if (!c.dressed || c.def == null) continue;
-                Last = c;
-                if (use) c.pressed = true;
-                if (next) c.items.Later(() => { if (c) c.NextTechnique(); });
-                if (form) c.items.Later(() => { if (c) c.NextForm(); });
-            }
+            return chosen;
         }
 
         /// <summary>Whom the player means as long as nobody was selected: the newest living one, if possible no copy and nobody who fights alone.</summary>
@@ -685,6 +662,7 @@ namespace Luaground
                 }
                 foreach (FormDef f in def.Forms)
                 {
+                    if (!f.Listed) continue;
                     string id = f.Id;
                     list.Add(Button(l, "f." + id, (Form == id ? "> " : "") + "Form: " + f.Name, f.Description, null, () => Turn(id)));
                 }
@@ -830,32 +808,6 @@ namespace Luaground
                 p = next;
             }
             return p;
-        }
-    }
-
-    /// <summary>Hears F on one limb. The game sends it to the limb that is clicked, not to the whole person.</summary>
-    [SkipSerialisation]
-    public sealed class LimbUse : MonoBehaviour
-    {
-        [NonSerialized] internal LuaCharacter Character;
-        private LimbBehaviour limb;
-
-        internal static LimbUse On(LimbBehaviour l)
-        {
-            LimbUse u = l.GetComponent<LimbUse>();
-            if (!u) { u = l.gameObject.AddComponent<LimbUse>(); u.limb = l; }
-            return u;
-        }
-
-        private void Use(ActivationPropagation activation)
-        {
-            try
-            {
-                if (!limb || limb.PhysicalBehaviour.isDisintegrated) return;
-                if (limb.GripBehaviour && LuaWeapon.HandPressed(limb.GripBehaviour)) return;
-                if (Character && limb.NodeBehaviour.IsConnectedToRoot) Character.Pressed(limb);
-            }
-            catch (Exception e) { LogFile.Problem("F on a limb", e); }
         }
     }
 

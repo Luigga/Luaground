@@ -362,11 +362,11 @@ namespace Luaground
             {
                 if (++cursor >= views.Count) cursor = 0;
                 MenuView v = views[cursor];
-                if (v.NextAsk > now || v.Item.Show == null && !v.OnScreen) continue;
+                if (v.NextAsk > now || v.Item.Show == null && !v.OnScreen && !v.NeedsAskAlways) continue;
                 v.NextAsk = now + 0.2f;
                 budget--;
                 AskShow(v);
-                if (v.OnScreen && v.Item.Shown) v.Ask();
+                if ((v.OnScreen || v.NeedsAskAlways) && v.Item.Shown) v.Ask();
                 if (Gone) return;
             }
         }
@@ -384,25 +384,32 @@ namespace Luaground
         {
             builtQuery = tab.Query;
             string[] words = tab.Query.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (MenuView v in views) if (v.Item.Kind == MenuKind.Search && !v.Item.Shown) words = new string[0];       // a hidden search field hides nothing
             bool below = false;
             MenuView header = null;
             int found = 0;
             foreach (MenuView v in views)
             {
                 bool fits = true;
+                if (words.Length > 0 && !below && v.Item.Kind != MenuKind.Search)       // the field only filters what is below it
+                {
+                    if (v.Item.Parts != null) foreach (MenuPart p in v.Item.Parts) p.Fits = true;
+                    v.Fits = true;
+                    continue;
+                }
                 if (words.Length > 0)
                     switch (v.Item.Kind)
                     {
                         case MenuKind.Search: below = true; break;
                         case MenuKind.Header: fits = !below; header = below ? v : null; break;
                         case MenuKind.Row: case MenuKind.Text: fits = !below; break;
-                        case MenuKind.Cards:
+                        case MenuKind.Cards: case MenuKind.Grid:
                             fits = false;
-                            foreach (MenuPart p in v.Item.Parts) fits |= p.Fits = Has(p.Text, words);
+                            foreach (MenuPart p in v.Item.Parts) fits |= (p.Fits = Has(p.Text, words)) && p.Shown;
                             break;
                         default: fits = Has(v.Item.Text, words); break;
                     }
-                else if (v.Item.Kind == MenuKind.Cards) foreach (MenuPart p in v.Item.Parts) p.Fits = true;
+                else if (v.Item.Kind == MenuKind.Cards || v.Item.Kind == MenuKind.Grid) foreach (MenuPart p in v.Item.Parts) p.Fits = true;
                 v.Fits = fits;
                 if (!fits || !v.Item.Shown || v.Item.Kind <= MenuKind.Text || v.Item.Kind == MenuKind.Row || v.Item.Kind == MenuKind.Search) continue;
                 found++;
@@ -457,7 +464,7 @@ namespace Luaground
                     v.Ask();
                     if (Gone) return;
                 }
-                else if (v.Root) v.Root.gameObject.SetActive(on);
+                else if (v.Root) { v.Root.gameObject.SetActive(on); if (on) v.NextAsk = 0; }
             }
         }
 
@@ -694,6 +701,7 @@ namespace Luaground
             Unfocus();
             hover = null; grabbed = null;
             notes.Clear();
+            foreach (MenuTab t in Tabs) t.Query = "";       // it opens with everything the next time
             root.gameObject.SetActive(false);
             Block(false);
             ReleaseHud();

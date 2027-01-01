@@ -9,7 +9,7 @@ namespace Luaground
     /// <summary>The game starts us here, before its first scene (an entry in RuntimeInitializeOnLoads.json).</summary>
     public static class Boot
     {
-        public const string Title = "Luaground 1.0 (unofficial)";
+        public const string Title = "Luaground 1.1 (unofficial)";
         private static bool started;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]      // like the game's own methods in that list
@@ -102,13 +102,17 @@ namespace Luaground
         public static Dictionary<string, InputAction> ModdedInputs { get { return Inputs == null ? null : Inputs.GetValue(null) as Dictionary<string, InputAction>; } }
         public static void RedrawControls() { if (Redraw != null) Redraw.SetValue(null, true); }
 
+        /// <summary>True while Hold runs, so that a weapon can tell it from F.</summary>
+        public static bool Giving;
+
         /// <summary>Puts a thing into a hand at the point where it touches the palm now. The thing keeps its angle.</summary>
         public static bool Hold(GripBehaviour hand, PhysicalBehaviour thing)
         {
             if (Grip == null || !hand || !thing || hand.isHolding || thing.HoldingPositions == null || thing.HoldingPositions.Length == 0) return false;
             float distance;
             Vector2 point = thing.GetNearestLocalHoldingPoint(hand.transform.TransformPoint(hand.GripPosition), out distance);
-            Grip.Invoke(hand, new object[] { thing, point });
+            Giving = true;
+            try { Grip.Invoke(hand, new object[] { thing, point }); } finally { Giving = false; }
             hand.NearestHoldingPos = point;
             return true;
         }

@@ -9,7 +9,7 @@ namespace Luaground
     /// <summary>mod.menu: a mod's own window. This file holds what Lua says about it; MenuWindow.cs draws it.</summary>
     public static class Menus
     {
-        private const int MaxTabs = 12, MaxElements = 200;
+        private const int MaxTabs = 12, MaxElements = 400;
         private const string KeyName = "menu_window";
 
         public static void Install(ModHost host)
@@ -102,8 +102,8 @@ namespace Luaground
                 string what = "tab:" + name;
                 Colon(a, m, what);
                 MenuItem i = f(a, what);
-                int more = i.Kind == MenuKind.Cards ? Math.Max(1, i.Parts.Count) : 1;
-                if (tab.Count + more > MaxElements) throw new ScriptRuntimeException(what + ": at most " + MaxElements + " elements in a tab (every card counts)");
+                int more = i.Kind == MenuKind.Cards || i.Kind == MenuKind.Grid ? Math.Max(1, i.Parts.Count) : 1;
+                if (tab.Count + more > MaxElements) throw new ScriptRuntimeException(what + ": at most " + MaxElements + " elements in a tab (every card and every button of a grid counts)");
                 tab.Count += more;
                 tab.Items.Add(i);
                 tab.Revision++;
@@ -181,6 +181,29 @@ namespace Luaground
                     });
                 }
                 if (i.Parts.Count == 0) throw new ScriptRuntimeException(what + ": 1 to 5 buttons are needed");
+                return i;
+            });
+            add("grid", (a, what) =>
+            {
+                var i = new MenuItem { Kind = MenuKind.Grid };
+                Table t = Listed(host, a, what, i, MaxElements);
+                i.Columns = (int)Args.Num(t, "columns", 4, 1, 8);
+                foreach (Table p in Entries(t))
+                {
+                    Args.Only(p, what, "text", "description", "image", "press", "color", "active", "show");
+                    string text = Args.Text(p, "text", "", 60);
+                    if (text.Length == 0) throw new ScriptRuntimeException(what + ": every button needs a text");
+                    i.Parts.Add(new MenuPart
+                    {
+                        Text = text,
+                        Image = Args.Text(p, "image", null, 200),
+                        Description = Args.Text(p, "description", ""),
+                        Press = Needed(p, "press", what),
+                        Tint = Tint(p),
+                        Active = MenuAsk.From(host, p, "active", what + " \"" + text + "\""),
+                        Show = MenuAsk.From(host, p, "show", what + " \"" + text + "\"")
+                    });
+                }
                 return i;
             });
             add("cards", (a, what) =>
@@ -270,13 +293,13 @@ namespace Luaground
             DynValue v = a.Count > 1 ? a[1] : DynValue.Nil;
             if (v.Type != DataType.Table) throw new ScriptRuntimeException(what + " needs a list of { ... } tables");
             int n = v.Table.Length;
-            if (n > most) throw new ScriptRuntimeException(what + ": at most " + most + (i.Kind == MenuKind.Row ? " buttons" : " cards"));
+            if (n > most) throw new ScriptRuntimeException(what + ": at most " + most + (i.Kind == MenuKind.Row ? " buttons" : i.Kind == MenuKind.Grid ? " elements" : " cards"));
             foreach (TablePair p in v.Table.Pairs)
             {
                 if (p.Value.IsNil()) continue;
-                if (p.Key.Type == DataType.String && p.Key.String == "show") continue;
+                if (p.Key.Type == DataType.String && (p.Key.String == "show" || p.Key.String == "columns" && i.Kind == MenuKind.Grid)) continue;
                 if (p.Key.Type != DataType.Number || p.Key.Number < 1 || p.Key.Number > n || p.Value.Type != DataType.Table)
-                    throw new ScriptRuntimeException(what + ": '" + p.Key.ToPrintString() + "' does not belong here (a list of { ... } tables, and show)");
+                    throw new ScriptRuntimeException(what + ": '" + p.Key.ToPrintString() + "' does not belong here (a list of { ... } tables, " + (i.Kind == MenuKind.Grid ? "columns " : "") + "and show)");
             }
             i.Parts = new List<MenuPart>(n);
             i.Show = MenuAsk.From(host, v.Table, "show", what);
@@ -285,7 +308,7 @@ namespace Luaground
         private static IEnumerable<Table> Entries(Table t) { for (int k = 1, n = t.Length; k <= n; k++) yield return t.Get(k).Table; }
     }
 
-    internal enum MenuKind { Header, Text, Button, Row, Cards, Toggle, Slider, Choice, Search }
+    internal enum MenuKind { Header, Text, Button, Row, Grid, Cards, Toggle, Slider, Choice, Search }
 
     internal sealed class MenuTab
     {
@@ -311,16 +334,17 @@ namespace Luaground
         public bool Shown = true, On;
         public double Number;               // of a slider
         public int Index;                   // of a choice, from 0
+        public int Columns;                 // of a grid
     }
 
-    /// <summary>A button of a row, or a card.</summary>
+    /// <summary>A button of a row or a grid, or a card.</summary>
     internal sealed class MenuPart
     {
         public string Text, Description = "", Image, Badge = "";
         public Color? Tint;
         public DynValue Press;
-        public MenuAsk Active, AskBadge;
-        public bool On, Fits = true;
+        public MenuAsk Active, AskBadge, Show;
+        public bool On, Fits = true, Shown = true;      // Fits: the search finds it; Shown: its show function says yes
     }
 
     /// <summary>A Lua function that is called again and again. After 20 failures in a row it is left alone.</summary>

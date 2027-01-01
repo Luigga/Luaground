@@ -47,7 +47,12 @@ namespace Luaground
                 {
                     Handle h = Args.ToHandle(a[0]);
                     LuaCharacter c = h == null ? null : m.Mine(h);
-                    if (c) LuaCharacter.Last = c;
+                    if (c)
+                    {
+                        LuaCharacter.Last = c;
+                        // what the player had clicked before would get the keys back
+                        if (!GameEvents.IsSelected(c.Body) && SelectionController.Main != null) SelectionController.Main.ClearSelection();
+                    }
                     return DynValue.NewBoolean(c);
                 }
                 LuaCharacter last = LuaCharacter.Last;

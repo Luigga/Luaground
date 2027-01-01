@@ -84,6 +84,7 @@ namespace Luaground
             }
             catch { UnityEngine.Object.Destroy(g); UnityEngine.Object.Destroy(d.material); throw; }
             All[d.Key] = d;
+            if (d.Use != null) Keys.Own("lua.weapon.use", "Lua hero: use weapon", KeyCode.H);
         }
 
         public static void Remove(ModItems m)
@@ -144,13 +145,13 @@ namespace Luaground
         [NonSerialized] private WeaponDef def;
         [NonSerialized] private ModItems items;
         [NonSerialized] private PhysicalBehaviour body;
-        [NonSerialized] private GripBehaviour hand;     // the game's own "held" mark is never set
+        [NonSerialized] private readonly List<GripBehaviour> hands = new List<GripBehaviour>();     // the last one leads.  The game's own "held" mark is never set
         private readonly List<Blow> blows = new List<Blow>();
         private readonly Dictionary<PhysicalBehaviour, float> lastHit = new Dictionary<PhysicalBehaviour, float>(), lastCut = new Dictionary<PhysicalBehaviour, float>();
         private SpriteRenderer picture, shine;
         private TrailRenderer trail;
-        private int born = -1, dropped = -1;
-        private GripBehaviour droppedBy;
+        private int born = -1, dropped = -1, taken = -1;
+        private GripBehaviour droppedBy, takenBy, letGo;
         private bool ready, pressed;
         private double readyAgain;
 
@@ -165,9 +166,20 @@ namespace Luaground
         {
             get
             {
-                if (!hand || !hand.isHolding || hand.CurrentlyHolding != body) return null;
+                GripBehaviour hand = Hand;
                 LimbBehaviour l;
-                return hand.TryGetComponent(out l) ? l.Person : null;
+                return hand && hand.TryGetComponent(out l) ? l.Person : null;
+            }
+        }
+
+        private bool Holds(GripBehaviour g) { return g && g.isHolding && g.CurrentlyHolding == body; }
+        /// <summary>The hand that took it last and still has it. A hand that was deleted never says that it let go.</summary>
+        private GripBehaviour Hand
+        {
+            get
+            {
+                for (int i = hands.Count - 1; i >= 0; i--) if (Holds(hands[i])) return hands[i]; else hands.RemoveAt(i);
+                return null;
             }
         }
 
@@ -200,9 +212,13 @@ namespace Luaground
         {
             try
             {
-                hand = g;
-                LimbBehaviour l = g.GetComponent<LimbBehaviour>();
-                if (l) LimbUse.On(l);               // any person can use it, not only characters
+                GripBehaviour hand = Hand;
+                bool meant = hand && hand != g && !Game.Giving && taken != Time.frameCount && hand.transform.root == g.transform.root && Pointed(hand);
+                hands.Remove(g);
+                hands.Add(g);
+                if (!LuaCharacter.Of(Holder)) last = this;
+                if (!Game.Giving) { taken = Time.frameCount; takenBy = g; Passed(); }
+                if (meant) letGo = g;
                 SpriteRenderer arm = g.GetComponent<SpriteRenderer>();
                 if (arm && picture) Sort(arm.sortingLayerID, arm.sortingOrder - 1);
             }
@@ -214,8 +230,10 @@ namespace Luaground
             try
             {
                 dropped = Time.frameCount; droppedBy = g;
-                if (hand == g) hand = null;
-                if (picture) Sort(0, 0);
+                hands.Remove(g);
+                if (letGo == g) letGo = Hand;
+                if (!Holder && picture) Sort(0, 0);
+                Passed();
             }
             catch (Exception e) { LogFile.Problem("dropping a weapon", e); }
         }
@@ -226,7 +244,39 @@ namespace Luaground
             if (shine) { shine.sortingLayerID = layer; shine.sortingOrder = order; }
         }
 
-        private void Use(ActivationPropagation activation) { pressed = true; }      // F on the weapon itself
+        /// <summary>
+        /// F with both hands selected: one drops the weapon and the other, which hangs beside it, picks it up in the same
+        /// moment. Then the player wanted it dropped.
+        /// </summary>
+        private void Passed()
+        {
+            if (taken != Time.frameCount || dropped != taken || !takenBy || !droppedBy || takenBy == droppedBy) return;
+            if (takenBy.transform.root == droppedBy.transform.root) letGo = takenBy;
+        }
+
+        /// <summary>
+        /// Is the mouse on this arm? The arms of somebody who stands still hang on top of each other, and the game may give the F
+        /// to the empty one, which then takes hold too. The player wanted the other one to drop it.
+        /// </summary>
+        private static bool Pointed(GripBehaviour g)
+        {
+            Vector2 at = Pointer.World();
+            foreach (Collider2D c in g.GetComponents<Collider2D>()) if (c.enabled && (c.ClosestPoint(at) - at).sqrMagnitude < 0.01f) return true;
+            return false;
+        }
+
+        /// <summary>F on the weapon itself lets it go, like F on the hand. A signal through a wire uses it.</summary>
+        private void Use(ActivationPropagation activation)
+        {
+            if (activation != null && !activation.Direct) pressed = true;
+            else if (Holder && taken != Time.frameCount) letGo = Hand;      // in our own frame: the hand may get its F after us and would take it up again
+        }
+
+        /// <summary>Opens every hand that is on it.</summary>
+        private void Release()
+        {
+            foreach (GripBehaviour g in hands.ToArray()) if (Holds(g)) g.DropObject();
+        }
 
         private void OnCollisionEnter2D(Collision2D c)
         {
@@ -242,27 +292,60 @@ namespace Luaground
             catch (Exception e) { LogFile.Problem("a weapon's hit", e); }
         }
 
+        // ------------------------------------------------------------------ the key
+
+        private static LuaWeapon last;      // the one that was picked up last
+
         /// <summary>
-        /// F on a hand. The game has just made it drop what it held; if that was one of our weapons, the hand takes it
-        /// back at once and the weapon is used instead. Dropping is in the right-click menu.
+        /// The weapon key: what the selected people or the active character hold, otherwise a selected weapon that nobody
+        /// holds, otherwise the one that an ordinary person took last. Characters follow the same rule as for their techniques.
         /// </summary>
-        internal static bool HandPressed(GripBehaviour g)
+        internal static void PollKeys()
         {
-            if (g.isHolding) return Of(g.CurrentlyHolding);     // it has just been picked up
-            foreach (LuaWeapon w in All.Values)
-            {
-                if (!w || w.dropped != Time.frameCount || w.droppedBy != g) continue;
-                w.dropped = -1;
-                if (Game.Hold(g, w.body)) w.pressed = true;
-                return true;
-            }
-            return false;
+            if (!Keys.Allowed || All.Count == 0 || !InputSystem.Down("lua.weapon.use")) return;
+            bool found = false;
+            List<LuaCharacter> chosen = LuaCharacter.Chosen();
+            LuaWeapon lying = null;
+            if (SelectionController.Main != null)
+                foreach (PhysicalBehaviour b in SelectionController.Main.SelectedObjects)
+                {
+                    if (!b) continue;
+                    LuaWeapon w = Of(b);
+                    LimbBehaviour l;
+                    if (w && w.def != null)
+                    {
+                        if (w.Holder) w.pressed = found = true;
+                        else lying = w;
+                    }
+                    else if (b.TryGetComponent(out l))
+                    {
+                        LuaCharacter c = LuaCharacter.Of(l.Person);
+                        if (!c || chosen.Contains(c)) found |= Press(l.Person);
+                    }
+                }
+            if (found) return;
+            foreach (LuaCharacter c in chosen) if (!c.FightsAlone || c == LuaCharacter.Last) found |= Press(c.Body);     // not an enemy, just because there is nobody else
+            if (found) return;
+            if (lying) lying.pressed = true;
+            else if (last && last.def != null && last.Holder && !LuaCharacter.Of(last.Holder)) last.pressed = true;
+        }
+        private static bool Press(PersonBehaviour p)
+        {
+            bool any = false;
+            if (p) foreach (LuaWeapon w in All.Values) if (w && w.def != null && w.Holder == p) w.pressed = any = true;
+            return any;
         }
 
         // ------------------------------------------------------------------ every frame
 
         internal void Frame(float dt)
         {
+            if (!ReferenceEquals(letGo, null))
+            {
+                GripBehaviour g = letGo;
+                letGo = null;
+                if (Holds(g)) Release();
+            }
             if (!body || body.isDisintegrated || def == null) return;
             if (!ready)
             {
@@ -293,8 +376,8 @@ namespace Luaground
             string id = "lua." + Weapon + ".drop";
             body.ContextMenuOptions.Buttons.Add(new ContextMenuButton(
                 () => { try { return this && Holder; } catch (Exception) { return false; } },
-                id, "Let go", "Makes the hand drop it. F uses it instead.",
-                () => { try { if (this && Holder) hand.DropObject(); } catch (Exception e) { LogFile.Problem("dropping a weapon", e); } }));
+                id, "Drop it", "Makes the hand let go of it.",
+                () => { try { if (this) Release(); } catch (Exception e) { LogFile.Problem("dropping a weapon", e); } }));
         }
 
         private GameObject Child(string name, Vector3 at)
@@ -308,8 +391,6 @@ namespace Luaground
         private void Act(PersonBehaviour holder)
         {
             if (def.Use == null || items.Clock < readyAgain) return;
-            LuaCharacter c = LuaCharacter.Of(holder);
-            if (c && c.JustPressed) return;         // the whole person was selected: that was the technique
             if (holder && (!holder.IsAlive() || holder.Consciousness <= 0.5f)) return;
             readyAgain = items.Clock + def.Cooldown;
             Vector2 at = Pointer.World();

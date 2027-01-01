@@ -23,7 +23,7 @@ using Path = System.IO.Path;
 [assembly: AssemblyTitle("Luaground Installer")]
 [assembly: AssemblyProduct("Luaground")]
 [assembly: AssemblyDescription("Installs the unofficial Lua mod loader for People Playground")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 namespace LuagroundInstaller
 {

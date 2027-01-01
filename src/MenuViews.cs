@@ -30,6 +30,7 @@ namespace Luaground
                 case MenuKind.Text: v = new TextView(); break;
                 case MenuKind.Button: v = new ButtonView(); break;
                 case MenuKind.Row: v = new RowView(); break;
+                case MenuKind.Grid: v = new GridView(); break;
                 case MenuKind.Cards: v = new CardsView(); break;
                 case MenuKind.Toggle: v = new ToggleView(); break;
                 case MenuKind.Slider: v = new SliderView(); break;
@@ -380,6 +381,105 @@ namespace Luaground
         }
     }
 
+    /// <summary>Small buttons in columns. Those that are not shown leave no gap.</summary>
+    internal sealed class GridView : MenuView
+    {
+        private sealed class Piece
+        {
+            public MenuPart Part;
+            public RectTransform Root;
+            public MenuHot Hot;
+            public MenuShape Over, Lit, Ring;
+            public Vector2 Place, Drawn;
+            public float Glow, At, Flash;
+        }
+        private Piece[] pieces;
+        private float w;
+
+        public override bool NeedsAskAlways { get { return true; } }       // which ones are shown decides about the height
+
+        public override float Height()
+        {
+            if (pieces == null)
+            {
+                pieces = new Piece[Item.Parts.Count];
+                for (int i = 0; i < pieces.Length; i++) pieces[i] = new Piece { Part = Item.Parts[i] };
+            }
+            float gap = MenuLook.ButtonGap;
+            w = (W - (Item.Columns - 1) * gap) / Item.Columns;
+            int n = 0;
+            foreach (Piece p in pieces)
+            {
+                if (!p.Part.Shown || !p.Part.Fits) continue;
+                p.Place = new Vector2(n % Item.Columns * (w + gap), n / Item.Columns * (MenuLook.ButtonHeight + gap));
+                n++;
+            }
+            int rows = (n + Item.Columns - 1) / Item.Columns;
+            return rows == 0 ? 0 : rows * (MenuLook.ButtonHeight + gap) - gap;
+        }
+
+        protected override void Make() { }          // button by button, when they come into view
+
+        public override void Ask()
+        {
+            bool moved = false;
+            foreach (MenuPart p in Item.Parts)
+            {
+                if (p.Show != null)
+                {
+                    bool now = p.Show.Yes(false);
+                    if (now != p.Shown) { p.Shown = now; moved = true; }
+                }
+                if (p.Shown && p.Active != null) p.On = p.Active.Yes(p.On);
+            }
+            if (moved) Win.Relayout();
+        }
+
+        private void Build(Piece p)
+        {
+            MenuPart part = p.Part;
+            float h = MenuLook.ButtonHeight, r = MenuLook.ItemCorner;
+            Color c = part.Tint ?? MenuLook.Mix(Color.white, Win.A, 0.25f);
+            MenuShape back = MenuMake.Shape("button", Root, p.Place.x, p.Place.y, w, h, r, MenuLook.Fade(c, part.Tint == null ? 0.1f : 0.16f));
+            p.Root = back.rectTransform;
+            p.Drawn = p.Place;
+            p.Hot = MenuMake.Hot(Win, back, () => { MenuWindow.Sound(); p.Flash = 1; Win.Run(part.Press); }, part.Text, part.Description);
+            p.Over = MenuMake.Shape("over", back.transform, 0, 0, w, h, r, MenuLook.Fade(c, 0.2f));
+            p.Lit = MenuMake.Shape("lit", back.transform, 0, 0, w, h, r, MenuLook.Fade(part.Tint ?? Win.A, 0.5f));
+            MenuMake.Shape("edge", back.transform, 0, 0, w, h, r, MenuLook.Fade(c, part.Tint == null ? 0.16f : 0.3f)).Outline(1);
+            p.Ring = MenuMake.Shape("ring", back.transform, 0, 0, w, h, r, MenuLook.Light(part.Tint ?? Win.A)).Outline(2);
+            p.Over.Visible = p.Lit.Visible = p.Ring.Visible = 0;
+            Texture t = Win.Pictures.Get(part.Image);
+            float x = 8;
+            if (t) { MenuMake.Shape("picture", back.transform, 4, 3, h - 6, h - 6, 5, Color.white).Picture(t); x = h + 3; }
+            RowView.Shrink(MenuMake.Text(back.transform, part.Text, x, 0, w - x - 8, h, MenuLook.TextSize, MenuLook.White, false, t ? TextAlignmentOptions.MidlineLeft : TextAlignmentOptions.Center));
+        }
+
+        protected override void Move(float dt)
+        {
+            bool made = false;
+            foreach (Piece p in pieces)
+            {
+                bool near = p.Part.Shown && p.Part.Fits && Win.Near(this, p.Place.y, p.Place.y + MenuLook.ButtonHeight);
+                if (!p.Root)
+                {
+                    if (!near) continue;
+                    Build(p);
+                    made = true;
+                }
+                if (p.Root.gameObject.activeSelf != near) p.Root.gameObject.SetActive(near);
+                if (!near) continue;
+                if (p.Drawn != p.Place) { p.Drawn = p.Place; p.Root.anchoredPosition = new Vector2(p.Place.x, -p.Place.y); }
+                if (MenuLook.Glide(ref p.Glow, p.Hot.Over ? 1 : 0, dt, 18)) p.Over.Visible = p.Glow;
+                bool flashing = MenuLook.Glide(ref p.Flash, 0, dt, 7);
+                if (!MenuLook.Glide(ref p.At, p.Part.On ? 1 : 0, dt, 16) && !flashing) continue;
+                p.Lit.Visible = Mathf.Max(p.At, p.Flash);
+                p.Ring.Visible = p.At;
+            }
+            if (made) NextAsk = 0;
+        }
+    }
+
     internal sealed class CardsView : MenuView
     {
         private sealed class Card
@@ -566,6 +666,7 @@ namespace Luaground
         protected override void Move(float dt)
         {
             if (MenuLook.Glide(ref ringed, field.isFocused ? 1 : 0, dt, 18)) ring.Visible = ringed;
+            if (Win.Tab != null && !field.isFocused && field.text != Win.Tab.Query) field.text = Win.Tab.Query;
             bool some = Win.Tab != null && Win.Tab.Query.Length > 0;
             if (clear.gameObject.activeSelf != some) clear.gameObject.SetActive(some);
         }

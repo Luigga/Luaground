@@ -36,7 +36,7 @@ A thing that is gone never causes an error:
 
 ### The player's choice
 - `mod.characters() -> list` of all persons made by this mod's characters, newest first. The dead are in it too; ask `:alive()`.
-- `mod.active() -> person or nil`: the one the keys act on. That is the character that was selected or used last, even if it is dead by now; if there is none, the newest living one (rather not a clone or one that fights on its own). `mod.active(person) -> bool` makes somebody the active one (false = not a character of this mod).
+- `mod.active() -> person or nil`: the one the keys act on. That is the character that was selected or used last, even if it is dead by now; if there is none, the newest living one (rather not a clone or one that fights on its own). `mod.active(person) -> bool` makes somebody the active one (false = not a character of this mod); if it is not selected, what was selected before is not any more.
 - `mod.selected() -> limb or object or nil, clicked`: what the player has clicked (the one closest to the mouse if several are selected; `clicked` is true), or else what the mouse is on (`clicked` is false).
 - `mod.pick(itemName) -> bool`: chooses an item in the toolbox, so that the next press of the spawn key places it.
 
@@ -56,16 +56,17 @@ tab:slider{ text="Speed", min=0.1, max=0.9, step=0.1, format="%.1f x", get=funct
 - `menu:open([tabName])` (an unknown name is an error), `menu:close()`, `menu:toggle()`, `menu:isOpen() -> bool`.
 - `menu:toast(text [, color])`: a short message in the style of the window, also while it is closed.
 
-A tab shows its elements from top to bottom in the order they were added, at most 200 (every card counts). Every one can have `show=fn() -> bool`: it is hidden while the answer is false or nil.
+A tab shows its elements from top to bottom in the order they were added, at most 400 (every card and every button of a grid counts). Every one can have `show=fn() -> bool`: it is hidden while the answer is false or nil.
 - `tab:header(text)` or `tab:header{ text=*needed*, show }`.
 - `tab:text(text)` or `tab:text{ text=*needed*, show }`: grey lines. The text may be a function that returns one.
 - `tab:button{ text=*needed*, press=*needed* fn(), description="", icon, color, show }`.
 - `tab:row{ { text=*needed*, press=*needed* fn(), color, active }, ..., show }`: 1 to 5 small buttons side by side. `active=fn() -> bool` lights one up. A button with the text "" is an empty place and needs no `press`.
+- `tab:grid{ { text=*needed*, press=*needed* fn(), description="", image, color, active, show }, ..., columns=4, show }`: many small buttons in 1 to 8 columns, for long lists. `image` is a small square picture at the left. A button whose own `show` answers false leaves no gap. The description appears at the bottom of the window while the mouse is on the button.
 - `tab:cards{ { name=*needed*, press=*needed* fn(), image, description="", badge, active }, ..., show }`: cards with pictures. `badge` is a small text, a number or a function that returns one. The description appears at the bottom of the window while the mouse is on the card.
 - `tab:toggle{ text=*needed*, get=*needed* fn() -> bool, set=*needed* fn(on), description="", icon, color, show }`: a switch. After `set` it shows what `get` says, so a refused change jumps back.
 - `tab:slider{ text=*needed*, min=*needed*, max=*needed*, get=*needed* fn() -> number, set=*needed* fn(v), step=0, format="%.0f", description="", icon, color, show }`: `step=0` is smooth. `format` has one `%d`, `%f` or `%.2f` and any text around it; `%%` is a percent sign.
 - `tab:choice{ text=*needed*, options=*needed* { "a", "b" }, get fn() -> index, set fn(index), description="", icon, color, show }`: arrows to the left and right.
-- `tab:search([hint])` or `tab:search{ text, show }`: a field that filters the cards, buttons, switches, sliders and choices below it by their names. Rows and texts below it are hidden meanwhile. One per tab.
+- `tab:search([hint])` or `tab:search{ text, show }`: a field that filters the cards, grids, buttons, switches, sliders and choices below it by their names. Rows and texts below it are hidden meanwhile. One per tab.
 - `tab:clear()`: removes everything, to build the tab anew.
 
 `show`, `get`, `active`, `badge` and text functions are asked up to five times per second, only for the tab that is open, and once more right after every click. Keep them small and let them change nothing.
@@ -176,11 +177,11 @@ mod.character{
   ai=true,                                                  -- adds "Fight on its own" to the right-click menu
 }
 ```
-**How it plays.** Click the character, point at the target and press B to use the chosen technique towards the mouse. N takes the next technique, U the next form; all three can be changed in the Controls menu. F with the mouse on the character uses the technique too, but then the character itself is where the mouse points. F on a hand picks up, drops or uses a weapon instead. Right-click lists the actions, techniques and forms. All characters are equally tall.
+**How it plays.** Click the character, point at the target and press B to use the chosen technique towards the mouse. N takes the next technique, U the next form, H uses the weapon in the hand; all four can be changed in the Controls menu. F does what it always does in the game: on a hand it picks up what is near or drops what is held. Right-click lists the actions, techniques and forms. All characters are equally tall.
 
 **Techniques**, up to 60. `cooldown` is handled by the loader; `use` is not called while dead, knocked out or cooling down. `allowed`: while it answers false, the technique is passed over by the next-technique key and by fighting alone, and `use` is refused. `listed=false`: not in the right-click menu. `extra=true`: not there, not reached with the next-technique key and not used when fighting alone; only `p:technique(id)` and `p:use(id, x, y)` reach it, for example from a menu.
 
-**Forms**, up to 20, one at a time. Entering applies skin, overlays (added to the character's own, the same slot replaces) and stats, then calls `enter`. Going back to normal restores the character's own and then calls `leave`. From one form to another `leave` of the old one comes first. What a form leaves out stays as the character's. Dying does not leave a form: `update` rests until the character is revived, `leave` is not called.
+**Forms**, up to 20, one at a time. Entering applies skin, overlays (added to the character's own, the same slot replaces) and stats, then calls `enter`. Going back to normal restores the character's own and then calls `leave`. From one form to another `leave` of the old one comes first. What a form leaves out stays as the character's. `listed=false`: not in the right-click menu, for characters with many forms. Dying does not leave a form: `update` rests until the character is revived, `leave` is not called.
 
 **Toggles**, up to 60, any number at once. `start=true`: on from the beginning. `update` runs every frame while on and alive. All are switched off, the last one first, when the character dies, and come back after `:heal()` revives it. `group` is only a note for the mod itself.
 
@@ -197,7 +198,7 @@ mod.weapon{
   sharp=1, mass=1, cut=0.5,                                 -- mass = factor of the game's sword; cut = chance to cut a limb off on a fast hit
   glow="#000000", power=0,                                  -- picture shines if power > 0
   trail="#ffffff",                                          -- colour of the swing trail, leave out for none
-  use=function(w, p, x, y) end, cooldown=1,                 -- F; p is the holder or nil
+  use=function(w, p, x, y) end, cooldown=1,                 -- key H, towards the mouse; p is the holder or nil
   hit=function(w, thing, x, y, speed) end, update=function(w, p, dt) end,
 }
 mod.power{
@@ -205,7 +206,7 @@ mod.power{
   start=function(x, y) end, hold=function(x, y, dt, startX, startY) end, stop=function(x, y, startX, startY) end,
 }
 ```
-**Weapons**: `sharp=0` is a blunt one. `mass` 1 already weighs more than an arm, so stay near it. F uses it, "Let go" in the right-click menu drops it. `use` is not called while its holder is knocked out. `hit` runs from speed 3 on, at most every 0.25 seconds for the same thing.
+**Weapons**: `sharp=0` is a blunt one. `mass` 1 already weighs more than an arm, so stay near it. H uses it, and so does a signal through a wire. F on the weapon or the hand drops it, "Drop it" in the right-click menu too. H goes to the selected people, or to the active character like the technique key; if none of them holds a weapon, to a selected one that lies around, or to the one that an ordinary person picked up last. `use` is not called while its holder is knocked out. `hit` runs from speed 3 on, at most every 0.25 seconds for the same thing.
 
 **Powers** are in the toolbar's power tab; two or more powers of a mod share one fold-out. `start` or `hold` is needed. `hold` rests while the game is paused. `stop` always runs once after `start`, also when a menu opens, another tool is chosen or the map is cleared.
 
